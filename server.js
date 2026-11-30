@@ -12,14 +12,14 @@ app.use(express.urlencoded({ extended: true }));
 app.use(express.static(__dirname));
 
 // ================================
-// MYSQL CONNECTION (AIVEN / ENV)
+// MYSQL CONNECTION (AIVEN / LOCAL)
 // ================================
 
 const db = mysql.createConnection({
     host: process.env.DB_HOST || "localhost",
     user: process.env.DB_USER || "root",
     password: process.env.DB_PASSWORD || "sulai@",
-    database: process.env.DB_NAME || "defaultdb",
+    database: process.env.DB_NAME || "phoenix_cafe",
     port: Number(process.env.DB_PORT) || 3306,
     multipleStatements: true,
     ssl: process.env.DB_HOST ? { rejectUnauthorized: false } : false
@@ -76,8 +76,7 @@ app.post("/api/bookings", (req, res) => {
         phone,
         experience,
         date,
-        booking_date,
-        time,
+        startTime,
         start_time,
         endTime,
         end_time,
@@ -86,36 +85,35 @@ app.post("/api/bookings", (req, res) => {
         notes
     } = req.body;
 
-    const finalDate = date || booking_date;
-    const finalStartTime = start_time || time;
-    const finalEndTime = end_time || endTime || "";
+    const finalStartTime = startTime || start_time;
+    const finalEndTime = endTime || end_time;
 
-    if (!name || !phone || !experience || !finalDate || !finalStartTime || !players || !duration) {
+    if (!name || !phone || !experience || !date || !finalStartTime || !finalEndTime || !players || !duration) {
         return res.status(400).json({
             success: false,
             message: "Please fill all required fields."
         });
     }
 
+    // Check if same experience, date & start_time slot is already booked
     const checkSql = `
         SELECT * FROM bookings
         WHERE experience = ? AND booking_date = ? AND start_time = ?
     `;
 
-    db.query(checkSql, [experience, finalDate, finalStartTime], (checkErr, checkResults) => {
+    db.query(checkSql, [experience, date, finalStartTime], (checkErr, checkResults) => {
         if (checkErr) {
             console.error("❌ Slot check error:", checkErr.message);
             return res.status(500).json({
                 success: false,
-                message: "Database error during slot check.",
-                error: checkErr.message
+                message: "Database error during check."
             });
         }
 
         if (checkResults.length > 0) {
             return res.status(400).json({
                 success: false,
-                message: `⚠️ Sorry! The ${finalStartTime} slot for ${experience} on ${finalDate} is already booked.`
+                message: `⚠️ Sorry! The ${finalStartTime} slot for ${experience} on ${date} is already booked. Please choose another time!`
             });
         }
 
@@ -129,7 +127,7 @@ app.post("/api/bookings", (req, res) => {
             name,
             phone,
             experience,
-            finalDate,
+            date,
             finalStartTime,
             finalEndTime,
             players,
@@ -139,11 +137,10 @@ app.post("/api/bookings", (req, res) => {
 
         db.query(insertSql, values, (insertErr, result) => {
             if (insertErr) {
-                console.error("❌ Insert error:", insertErr.message);
+                console.error("❌ Database insert error:", insertErr.message);
                 return res.status(500).json({
                     success: false,
-                    message: "Booking could not be saved.",
-                    error: insertErr.message
+                    message: "Booking could not be saved."
                 });
             }
 
@@ -157,7 +154,7 @@ app.post("/api/bookings", (req, res) => {
 });
 
 // ================================
-// ADMIN STATS API
+// ADMIN STATS API (Summary Counts)
 // ================================
 
 app.get("/api/admin/stats", (req, res) => {
@@ -176,22 +173,31 @@ app.get("/api/admin/stats", (req, res) => {
             return res.status(500).json({ success: false, message: "Could not fetch stats" });
         }
 
-        return res.json({ success: true, stats: results[0] });
+        return res.json({
+            success: true,
+            stats: results[0]
+        });
     });
 });
 
 // ================================
-// GET ALL BOOKINGS
+// GET ALL BOOKINGS (Sorted ID ASC)
 // ================================
 
 app.get("/api/bookings", (req, res) => {
     db.query("SELECT * FROM bookings ORDER BY id ASC", (err, results) => {
         if (err) {
-            console.error("❌ Fetch error:", err.message);
-            return res.status(500).json({ success: false, message: "Could not get bookings." });
+            console.error("❌ Fetch bookings error:", err.message);
+            return res.status(500).json({
+                success: false,
+                message: "Could not get bookings."
+            });
         }
 
-        return res.json({ success: true, bookings: results });
+        return res.json({
+            success: true,
+            bookings: results
+        });
     });
 });
 
@@ -231,8 +237,10 @@ app.delete("/api/bookings/:id", (req, res) => {
 // ================================
 
 app.listen(PORT, () => {
+    console.log("");
     console.log("====================================");
     console.log("🔥 PHOENIX GAME CAFE SERVER");
+    console.log("====================================");
     console.log(`🌐 Website: http://localhost:${PORT}`);
     console.log(`📋 Bookings API: http://localhost:${PORT}/api/bookings`);
     console.log("====================================");
