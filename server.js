@@ -6,46 +6,42 @@ const path = require("path");
 const app = express();
 const PORT = process.env.PORT || 8000;
 
-// Middleware
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-
-// Serve your frontend files
 app.use(express.static(__dirname));
 
 // ================================
-// MYSQL CONNECTION (LOCAL SETUP)
+// MYSQL CONNECTION (AIVEN / ENV)
 // ================================
 
 const db = mysql.createConnection({
-    host: "localhost",
-    user: "root",               
-    password: "sulai@",  // Unoda exact MySQL password
-    database: "phoenix_cafe",   
-    port: 3306,
-    multipleStatements: true,   // Important for reorder query!
-    ssl: false                  
+    host: process.env.DB_HOST || "localhost",
+    user: process.env.DB_USER || "root",
+    password: process.env.DB_PASSWORD || "sulai@",
+    database: process.env.DB_NAME || "defaultdb",
+    port: Number(process.env.DB_PORT) || 3306,
+    multipleStatements: true,
+    ssl: process.env.DB_HOST ? { rejectUnauthorized: false } : false
 });
 
 db.connect((err) => {
     if (err) {
-        console.error("❌ MySQL connection failed:");
-        console.error(err.message);
+        console.error("❌ MySQL connection failed:", err.message);
         return;
     }
 
     console.log("✅ MySQL connected successfully!");
 
-    // Automatic Table Creation Code
     const createTableQuery = `
         CREATE TABLE IF NOT EXISTS bookings (
             id INT AUTO_INCREMENT PRIMARY KEY,
             name VARCHAR(255) NOT NULL,
             phone VARCHAR(50) NOT NULL,
-            experience VARCHAR(255) NOT NULL,
+            experience VARCHAR(100) NOT NULL,
             booking_date DATE NOT NULL,
-            booking_time VARCHAR(50) NOT NULL,
+            start_time VARCHAR(50) NOT NULL,
+            end_time VARCHAR(50) NOT NULL,
             players VARCHAR(50) NOT NULL,
             duration VARCHAR(50) NOT NULL,
             notes TEXT,
@@ -53,9 +49,9 @@ db.connect((err) => {
         );
     `;
 
-    db.query(createTableQuery, (err, result) => {
-        if (err) {
-            console.error("❌ Error creating table:", err);
+    db.query(createTableQuery, (tableErr) => {
+        if (tableErr) {
+            console.error("❌ Error creating table:", tableErr.message);
         } else {
             console.log("✅ Bookings table ready!");
         }
@@ -75,44 +71,83 @@ app.get("/", (req, res) => {
 // ================================
 
 app.post("/api/bookings", (req, res) => {
-    const { name, phone, experience, date, startTime, endTime, players, duration, notes } = req.body;
+    const {
+        name,
+        phone,
+        experience,
+        date,
+        booking_date,
+        time,
+        start_time,
+        endTime,
+        end_time,
+        players,
+        duration,
+        notes
+    } = req.body;
 
-    if (!name || !phone || !experience || !date || !startTime || !endTime || !players || !duration) {
-        return res.status(400).json({ success: false, message: "Please fill all required fields." });
+    const finalDate = date || booking_date;
+    const finalStartTime = start_time || time;
+    const finalEndTime = end_time || endTime || "";
+
+    if (!name || !phone || !experience || !finalDate || !finalStartTime || !players || !duration) {
+        return res.status(400).json({
+            success: false,
+            message: "Please fill all required fields."
+        });
     }
 
-    // Check if the exact Date and Start Time slot is already booked
-    const checkSql = "SELECT * FROM bookings WHERE booking_date = ? AND booking_time = ?";
-    db.query(checkSql, [date, time], (checkErr, checkResults) => {
-        if (checkErr) {
-            console.error("Slot check error:", checkErr);
-            return res.status(500).json({ success: false, message: "Database error during check." });
-        }
+    const checkSql = `
+        SELECT * FROM bookings
+        WHERE experience = ? AND booking_date = ? AND start_time = ?
+    `;
 
-        // If already booked, send popup alert message
-        if (checkResults.length > 0) {
-            return res.status(400).json({
+    db.query(checkSql, [experience, finalDate, finalStartTime], (checkErr, checkResults) => {
+        if (checkErr) {
+            console.error("❌ Slot check error:", checkErr.message);
+            return res.status(500).json({
                 success: false,
-                message: `⚠️ Sorry! The time slot starting at (${time}) on this date is already booked by someone. Please choose another time!`
+                message: "Database error during slot check.",
+                error: checkErr.message
             });
         }
 
-        // Proceed to Insert if slot is free
-        const sql = `
+        if (checkResults.length > 0) {
+            return res.status(400).json({
+                success: false,
+                message: `⚠️ Sorry! The ${finalStartTime} slot for ${experience} on ${finalDate} is already booked.`
+            });
+        }
+
+        const insertSql = `
             INSERT INTO bookings
-            (name, phone, experience, booking_date, booking_time, players, duration, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (name, phone, experience, booking_date, start_time, end_time, players, duration, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `;
 
-        const values = [name, phone, experience, date, time, players, duration, notes || ""];
+        const values = [
+            name,
+            phone,
+            experience,
+            finalDate,
+            finalStartTime,
+            finalEndTime,
+            players,
+            duration,
+            notes || ""
+        ];
 
-        db.query(sql, values, (err, result) => {
-            if (err) {
-                console.error("❌ Database error:", err);
-                return res.status(500).json({ success: false, message: "Booking could not be saved." });
+        db.query(insertSql, values, (insertErr, result) => {
+            if (insertErr) {
+                console.error("❌ Insert error:", insertErr.message);
+                return res.status(500).json({
+                    success: false,
+                    message: "Booking could not be saved.",
+                    error: insertErr.message
+                });
             }
 
-            res.status(201).json({
+            return res.status(201).json({
                 success: true,
                 message: `Slot Booking Successful! ID: ${result.insertId}`,
                 bookingId: result.insertId
@@ -122,66 +157,54 @@ app.post("/api/bookings", (req, res) => {
 });
 
 // ================================
-// ADMIN STATS API (Summary Counts)
+// ADMIN STATS API
 // ================================
+
 app.get("/api/admin/stats", (req, res) => {
     const sql = `
-        SELECT 
-            COUNT(*) as total_customers,
-            SUM(CASE WHEN experience = 'PlayStation' THEN 1 ELSE 0 END) as ps_count,
-            SUM(CASE WHEN experience = 'Steering Racing' THEN 1 ELSE 0 END) as steering_count,
-            SUM(CASE WHEN experience = 'VR' THEN 1 ELSE 0 END) as vr_count
+        SELECT
+            COUNT(*) AS total_customers,
+            SUM(CASE WHEN experience = 'PlayStation' THEN 1 ELSE 0 END) AS ps_count,
+            SUM(CASE WHEN experience = 'Steering Racing' THEN 1 ELSE 0 END) AS steering_count,
+            SUM(CASE WHEN experience = 'VR' THEN 1 ELSE 0 END) AS vr_count
         FROM bookings
     `;
 
     db.query(sql, (err, results) => {
         if (err) {
-            console.error("Stats error:", err);
+            console.error("❌ Stats error:", err.message);
             return res.status(500).json({ success: false, message: "Could not fetch stats" });
         }
 
-        res.json({
-            success: true,
-            stats: results[0]
-        });
+        return res.json({ success: true, stats: results[0] });
     });
 });
 
 // ================================
-// GET ALL BOOKINGS (Sorted ID ASC)
+// GET ALL BOOKINGS
 // ================================
 
 app.get("/api/bookings", (req, res) => {
-    const sql = `
-        SELECT *
-        FROM bookings
-        ORDER BY id ASC
-    `;
-
-    db.query(sql, (err, results) => {
+    db.query("SELECT * FROM bookings ORDER BY id ASC", (err, results) => {
         if (err) {
-            console.error(err);
-            return res.status(500).json({
-                success: false,
-                message: "Could not get bookings."
-            });
+            console.error("❌ Fetch error:", err.message);
+            return res.status(500).json({ success: false, message: "Could not get bookings." });
         }
 
-        res.json({
-            success: true,
-            bookings: results
-        });
+        return res.json({ success: true, bookings: results });
     });
 });
 
-// DELETE BOOKING & AUTOMATICALLY RE-ORDER IDs
-app.delete('/api/bookings/:id', (req, res) => {
+// ================================
+// DELETE BOOKING & RE-ORDER IDs
+// ================================
+
+app.delete("/api/bookings/:id", (req, res) => {
     const bookingId = req.params.id;
 
-    const deleteSql = 'DELETE FROM bookings WHERE id = ?';
-    db.query(deleteSql, [bookingId], (err, result) => {
+    db.query("DELETE FROM bookings WHERE id = ?", [bookingId], (err) => {
         if (err) {
-            console.error("Delete error:", err);
+            console.error("❌ Delete error:", err.message);
             return res.status(500).json({ success: false, message: "Failed to delete booking" });
         }
 
@@ -193,9 +216,12 @@ app.delete('/api/bookings/:id', (req, res) => {
 
         db.query(reorderSql, (reorderErr) => {
             if (reorderErr) {
-                console.error("Reorder error:", reorderErr);
+                console.error("⚠️ Reorder warning:", reorderErr.message);
             }
-            res.json({ success: true, message: "Booking deleted and IDs reordered successfully!" });
+            return res.json({
+                success: true,
+                message: "Booking deleted and IDs reordered successfully!"
+            });
         });
     });
 });
@@ -205,10 +231,8 @@ app.delete('/api/bookings/:id', (req, res) => {
 // ================================
 
 app.listen(PORT, () => {
-    console.log("");
     console.log("====================================");
     console.log("🔥 PHOENIX GAME CAFE SERVER");
-    console.log("====================================");
     console.log(`🌐 Website: http://localhost:${PORT}`);
     console.log(`📋 Bookings API: http://localhost:${PORT}/api/bookings`);
     console.log("====================================");
