@@ -49,7 +49,6 @@
         .refresh-btn:hover {
             background-color: #0369a1;
         }
-        /* Summary Cards Styling */
         .stats-container {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -132,7 +131,6 @@
         </div>
     </div>
 
-    <!-- Summary Stats Cards -->
     <div class="stats-container">
         <div class="stat-card">
             <h3>Total Customers</h3>
@@ -162,7 +160,7 @@
                     <th>Experience</th>
                     <th>Date</th>
                     <th>Start Time</th>
-                    <th>End Time</th>   
+                    <th>End Time</th>
                     <th>Players</th>
                     <th>Duration</th>
                     <th>Notes</th>
@@ -184,52 +182,40 @@
         await fetchStats();
     }
 
-    // 🕒 Helper function to convert 24-hour time to 12-hour AM/PM format
     function formatToAMPM(timeStr) {
         if (!timeStr || !timeStr.includes(':')) return timeStr || '-';
         const parts = timeStr.split(':');
-        let h = parseInt(parts[0], 10);
-        let m = parseInt(parts[1], 10);
-        
+        const h = parseInt(parts[0], 10);
+        const m = parseInt(parts[1], 10);
         if (isNaN(h) || isNaN(m)) return timeStr;
-        
+
         const period = h >= 12 ? 'PM' : 'AM';
-        let hour12 = h % 12;
-        hour12 = hour12 ? hour12 : 12; // 0 should be 12
-        const minuteStr = String(m).padStart(2, '0');
-        return `${hour12}:${minuteStr} ${period}`;
+        const hour12 = h % 12 || 12;
+        return `${hour12}:${String(m).padStart(2, '0')} ${period}`;
     }
 
-    // 🕒 Helper function to calculate End Time in AM/PM format
     function calculateEndTime(startTime, durationStr) {
         if (!startTime || !startTime.includes(':')) return '-';
-        
-        const parts = startTime.split(':');
-        const hours = parseInt(parts[0], 10);
-        const mins = parseInt(parts[1], 10);
-        let addMins = 30; // default
+        const [hours, mins] = startTime.split(':').map(Number);
+        if (isNaN(hours) || isNaN(mins)) return '-';
 
-        if (durationStr.includes('1 hour')) {
-            addMins = 60;
-        } else if (durationStr.includes('2 hours')) {
-            addMins = 120;
-        } else if (durationStr.includes('hour')) {
-            const match = durationStr.match(/(\d+)/);
-            if (match) addMins = parseInt(match[1]) * 60;
-        } else if (durationStr.includes('minute')) {
-            const match = durationStr.match(/(\d+)/);
-            if (match) addMins = parseInt(match[1]);
+        let addMins = 60;
+        if (durationStr) {
+            const hourMatch = durationStr.match(/(\d+(?:\.\d+)?)\s*hour/i);
+            const minMatch = durationStr.match(/(\d+)\s*min/i);
+            if (hourMatch) {
+                addMins = Math.round(parseFloat(hourMatch[1]) * 60);
+            } else if (minMatch) {
+                addMins = parseInt(minMatch[1], 10);
+            }
         }
 
         const dateObj = new Date(0, 0, 0, hours, mins + addMins);
         const endH = dateObj.getHours();
         const endM = dateObj.getMinutes();
-        
         const period = endH >= 12 ? 'PM' : 'AM';
-        let hour12 = endH % 12;
-        hour12 = hour12 ? hour12 : 12;
-        const minuteStr = String(endM).padStart(2, '0');
-        return `${hour12}:${minuteStr} ${period}`;
+        const hour12 = endH % 12 || 12;
+        return `${hour12}:${String(endM).padStart(2, '0')} ${period}`;
     }
 
     async function fetchBookings() {
@@ -243,16 +229,12 @@
             if (data.success && data.bookings.length > 0) {
                 tbody.innerHTML = '';
                 data.bookings.forEach((b, index) => {
-                    // 📅 Date Format Convert to DD/MM/YYYY
                     const d = new Date(b.booking_date);
-                    const day = String(d.getDate()).padStart(2, '0');
-                    const month = String(d.getMonth() + 1).padStart(2, '0');
-                    const year = d.getFullYear();
-                    const formattedDate = `${day}/${month}/${year}`;
-
-                    // ✅ Explicitly format Start Time & End Time with AM/PM
-                    const startTime = formatToAMPM(b.booking_time);
-                    const endTime = calculateEndTime(b.booking_time, b.duration);
+                    const formattedDate = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+                    const startTime = formatToAMPM(b.start_time);
+                    const endTime = b.end_time
+                        ? formatToAMPM(b.end_time)
+                        : calculateEndTime(b.start_time, b.duration);
 
                     const row = `
                         <tr>
@@ -316,7 +298,6 @@
         }
     }
 
-    // Load data automatically when page opens
     loadAllData();
 </script>
 
